@@ -43,7 +43,7 @@ jest.mock('react-native-reanimated', () => {
     },
     useAnimatedRef: () => React.useRef(null),
     useAnimatedStyle: () => ({}),
-    useFrameCallback: () => {},
+    useFrameCallback: () => ({ setActive() {} }),
     cancelAnimation: () => {},
     measure: () => null,
     scrollTo: () => {},

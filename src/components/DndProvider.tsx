@@ -506,6 +506,12 @@ export function DndProvider<T>({
   const presentationSnapshot = useCallback(() => lastPresentation.current, []);
   const prepareReleaseRef =
     useRef<DndGestureRuntime['prepareRelease']>(undefined);
+  // Frames run only from an accepted drag until its preview has settled. The
+  // frame callback itself requests the stop once motion is idle: that request
+  // and the `begin` of a later drag both leave the UI runtime in order, so a
+  // late stop can never end the frames of a newer drag.
+  const setFramesActive = useRef<(active: boolean) => void>(() => {});
+  const stopFrames = useCallback(() => setFramesActive.current(false), []);
   const publishPresentation = useCallback(() => {
     const current = coordinator.getSnapshot();
     const display = current.displayValue;
@@ -973,6 +979,7 @@ export function DndProvider<T>({
         });
         return;
       }
+      setFramesActive.current(true);
       bridge.current = {
         token: state.token,
         sessionId: id,
@@ -1388,11 +1395,15 @@ export function DndProvider<T>({
     });
   };
 
-  useFrameCallback(
+  const frames = useFrameCallback(
     useCallback(
       (info: FrameInfo) => {
         'worklet';
         const state = motion.get();
+        if (state.phase === 'idle') {
+          scheduleOnRN(stopFrames);
+          return;
+        }
         const work = settlement.get();
         if (work && work.token === state.token) {
           const startedAt = work.startedAt ?? info.timestamp;
@@ -1605,9 +1616,12 @@ export function DndProvider<T>({
         sentTarget,
         pendingMove,
         move,
+        stopFrames,
       ],
     ),
+    false,
   );
+  setFramesActive.current = frames.setActive;
 
   useLayoutEffect(() => {
     const active = bridge.current;

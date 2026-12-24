@@ -127,6 +127,7 @@ let mockCursor = 0;
 let mockDirty = false;
 let mockFreezeSharedTargets = false;
 let mockFrame: (info: FrameInfo) => void;
+let mockFrameState: { isActive: boolean };
 let mockRuntime: DndRuntime;
 
 function mockFreezeUiTarget(target: unknown): void {
@@ -348,8 +349,21 @@ jest.mock('react-native-reanimated', () => ({
   useAnimatedScrollHandler: (handlers: { onScroll: unknown }) =>
     handlers.onScroll,
   useAnimatedReaction: () => {},
-  useFrameCallback: (callback: (info: FrameInfo) => void) => {
-    if (mockScope === 'provider') mockFrame = callback;
+  useFrameCallback: (callback: (info: FrameInfo) => void, autostart = true) => {
+    const frames = mockState(() => {
+      const created = {
+        isActive: autostart,
+        setActive: (active: boolean) => {
+          created.isActive = active;
+        },
+      };
+      return created;
+    })[0];
+    if (mockScope === 'provider') {
+      mockFrame = callback;
+      mockFrameState = frames;
+    }
+    return frames;
   },
   measure: (ref: object) => mockMeasurements.get(ref) ?? null,
   scrollTo: (...args: unknown[]) => mockScrollTo(...args),
@@ -795,6 +809,8 @@ function release(cancelled: Parameters<DndRuntime['release']>[1] = false) {
 
 function tickFrame(deltaTimeMs = 16) {
   mockTimestamp += deltaTimeMs;
+  // Reanimated calls the frame callback only while it is active.
+  if (!mockFrameState.isActive) return;
   mockFrame({ timestamp: mockTimestamp, timeSincePreviousFrame: deltaTimeMs });
 }
 
@@ -2323,6 +2339,47 @@ describe('native drop settlement', () => {
     flushRn();
     expect(previewOverlay()).toBeNull();
     expect(onDragEnd).toHaveBeenCalledTimes(1);
+  });
+
+  it('runs frames only from an accepted drag until its preview has settled', () => {
+    acceptChanges();
+    expect(mockFrameState.isActive).toBe(false);
+    const { tag, sourceRef } = mountHandle();
+    expect(mockFrameState.isActive).toBe(false);
+    activateHandle(tag);
+    expect(mockFrameState.isActive).toBe(true);
+    firePan(tag, 'onUpdate', { absoluteY: 95 });
+    tickFrame();
+    flushRn();
+    firePan(tag, 'onDeactivate', { absoluteY: 95, canceled: false });
+    flushRn();
+    tickFrame();
+    advanceAnimations();
+    tickFrame();
+    flushRn();
+    // The session is over, but the overlay still waits for its native cell.
+    expect(mockRuntime.snapshot.phase).toBe('idle');
+    expect(mockFrameState.isActive).toBe(true);
+    measure(sourceRef, { x: 0, y: 40, width: 100, height: 40 });
+    tickFrame();
+    flushRn();
+    expectClearedMotion();
+    tickFrame();
+    flushRn();
+    expect(mockFrameState.isActive).toBe(false);
+  });
+
+  it('keeps frames running for a drag that starts while a stop request is queued', () => {
+    const { tag } = mountHandle();
+    activateHandle(tag);
+    firePan(tag, 'onDeactivate', { canceled: true });
+    flushRn();
+    expectClearedMotion();
+    tickFrame();
+    expect(mockRnTasks).toHaveLength(1);
+    activateHandle(tag);
+    expect(mockRuntime.snapshot.phase).toBe('dragging');
+    expect(mockFrameState.isActive).toBe(true);
   });
 
   it('repeats the end event through onDragSettled only once the preview has settled', () => {
