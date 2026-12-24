@@ -726,11 +726,17 @@ export function SortableList<T>({
       measurementContext.current = null;
     };
   }, [cache, revision]);
+  const viewportKey = `${zoneId}:${orientation}:${virtualized ? 'flat' : 'scroll'}`;
+  const offsetViewportKey = useRef(viewportKey);
   useLayoutEffect(() => {
-    // Switching adapter/direction remounts the native viewport.
-    offset.set(0);
+    // Only a remounted native viewport starts at 0 again. Effects also re-run
+    // when Activity shows the list again, with its scroll position intact.
+    if (offsetViewportKey.current !== viewportKey) {
+      offsetViewportKey.current = viewportKey;
+      offset.set(0);
+    }
     return () => unregisterZone(zoneId, identity);
-  }, [identity, offset, orientation, unregisterZone, virtualized, zoneId]);
+  }, [identity, offset, unregisterZone, viewportKey, zoneId]);
   useLayoutEffect(() => {
     reportIssues(
       `list:${zoneId}`,
@@ -964,7 +970,7 @@ export function SortableList<T>({
             {...viewProps}
             {...windowing.options}
             {...FLAT_LIST_RENDERER_OPTIONS}
-            key={`${zoneId}:${orientation}:flat`}
+            key={viewportKey}
             ref={scrollRef as unknown as AnimatedRef<FlatList<string>>}
             data={visibleIds}
             keyExtractor={itemKey}
@@ -999,7 +1005,7 @@ export function SortableList<T>({
     <ListMeasurementContext value={cellMeasurements}>
       <Animated.ScrollView
         {...viewProps}
-        key={`${zoneId}:${orientation}:scroll`}
+        key={viewportKey}
         ref={scrollRef}
         horizontal={!vertical}
         style={style}
